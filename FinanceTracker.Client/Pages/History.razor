@@ -1,0 +1,167 @@
+@page "/history"
+@using System.Net.Http.Json
+@inject HttpClient Http
+@inject Services.AuthService AuthService
+@inject NavigationManager Navigation
+
+<PageTitle>История действий</PageTitle>
+
+<h1 class="mb-4">🕐 История действий</h1>
+
+@if (!AuthService.IsAuthenticated())
+{
+    <div class="alert alert-warning">
+        Ну блин, <a href="/login">войдите в систему</a>.
+    </div>
+}
+else
+{
+    <!-- Фильтр -->
+    <div class="mb-4 d-flex align-items-center gap-3">
+        <label class="form-label mb-0 fw-bold">Фильтр:</label>
+        <select class="form-select" @bind="selectedAction" @bind:after="OnFilterChanged" style="max-width: 250px;">
+            <option value="">Все действия</option>
+            <option value="Register">Регистрация</option>
+            <option value="Login">Вход</option>
+            <option value="CreateTransaction">Создание транзакции</option>
+            <option value="UpdateTransaction">Изменение транзакции</option>
+            <option value="PatchTransaction">Частичное изменение</option>
+            <option value="DeleteTransaction">Удаление транзакции</option>
+        </select>
+    </div>
+
+    @if (isLoading)
+    {
+        <div class="text-center py-5">
+            <div class="spinner-border text-primary" role="status">
+                <span class="visually-hidden">Загрузка...</span>
+            </div>
+        </div>
+    }
+    else if (historyLogs == null || historyLogs.Count == 0)
+    {
+        <div class="alert alert-info">История действий пуста.</div>
+    }
+    else
+    {
+        <div class="table-responsive">
+            <table class="table table-hover align-middle">
+                <thead class="table-light">
+                    <tr>
+                        <th style="width: 180px;">Время</th>
+                        <th style="width: 160px;">Действие</th>
+                        <th>Детали</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    @foreach (var log in historyLogs)
+                    {
+                        <tr>
+                            <td class="text-muted small">@log.timestamp.ToString("dd.MM.yyyy HH:mm:ss")</td>
+                            <td>
+                                <!-- БЕЛЫЙ ТЕКСТ ДЛЯ ВСЕХ БЕЙДЖЕЙ -->
+                                <span class="badge rounded-pill @GetActionBadge(log.action) text-white">
+                                    @GetActionName(log.action)
+                                </span>
+                            </td>
+                            <td class="text-break">
+                                @{
+                                    // ОЧИСТКА ТЕКСТА ОТ МУСОРА
+                                    var cleanDetails = log.details ?? "";
+                                    
+                                    // 1. Убираем "Id=число"
+                                    cleanDetails = System.Text.RegularExpressions.Regex.Replace(cleanDetails, @"\s*Id=\d+\s*", " ");
+                                    
+                                    // 2. Убираем английские типы (Income/Expense)
+                                    cleanDetails = System.Text.RegularExpressions.Regex.Replace(cleanDetails, @"\s*(Income|Expense)\s*([,\)]|$)", "$2", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                                    
+                                    // 3. Убираем двойные пробелы и лишние запятые
+                                    cleanDetails = System.Text.RegularExpressions.Regex.Replace(cleanDetails, @"\s+", " ").Replace(", ,", ",").Trim();
+                                }
+                                @cleanDetails
+                            </td>
+                        </tr>
+                    }
+                </tbody>
+            </table>
+        </div>
+    }
+}
+
+@code {
+    private List<HistoryLogDto>? historyLogs;
+    private bool isLoading;
+    private string selectedAction = "";
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (AuthService.IsAuthenticated())
+        {
+            await LoadHistory();
+        }
+    }
+
+    private async Task LoadHistory()
+    {
+        isLoading = true;
+        try
+        {
+            var url = "api/history";
+            if (!string.IsNullOrEmpty(selectedAction))
+            {
+                url += $"?action={selectedAction}";
+            }
+            
+            historyLogs = await Http.GetFromJsonAsync<List<HistoryLogDto>>(url);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Ошибка загрузки истории: {ex.Message}");
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private async Task OnFilterChanged()
+    {
+        await LoadHistory();
+    }
+
+    private string GetActionName(string action)
+    {
+        return action switch
+        {
+            "Register" => "Регистрация",
+            "Login" => "Вход",
+            "CreateTransaction" => "Создание",
+            "UpdateTransaction" => "Изменение",
+            "PatchTransaction" => "Частичное изм.", // Отдельное название для Patch
+            "DeleteTransaction" => "Удаление",
+            _ => action
+        };
+    }
+
+    private string GetActionBadge(string action)
+    {
+        return action switch
+        {
+            "Login" => "bg-success",
+            "Register" => "bg-success",
+            "CreateTransaction" => "bg-info",      // Голубой
+            "UpdateTransaction" => "bg-warning",   // Желтый/Оранжевый
+            "PatchTransaction" => "bg-secondary",  // Серый (для частичного изменения)
+            "DeleteTransaction" => "bg-danger",
+            _ => "bg-secondary"
+        };
+    }
+
+    public class HistoryLogDto
+    {
+        public int id { get; set; }
+        public string action { get; set; } = "";
+        public string? details { get; set; }
+        public DateTime timestamp { get; set; }
+    }
+}

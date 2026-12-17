@@ -1,0 +1,1176 @@
+﻿@page "/fetchdata"
+@using System.Net.Http.Json
+@inject HttpClient Http
+@inject Services.AuthService AuthService
+@inject NavigationManager Navigation
+
+<PageTitle>Мои транзакции</PageTitle>
+
+@if (!AuthService.IsAuthenticated())
+{
+    <div class="alert alert-warning">
+        Ну блин, <a href="/login">войдите в систему</a>.
+    </div>
+}
+else
+{
+    <h1 class="mb-4">📊 Статистика и баланс</h1>
+
+    <!-- БЛОК БАЛАНСА С ВЫПАДАЮЩИМИ СПИСКАМИ -->
+    <div class="row mb-4 balance-cards-container">
+        
+        <!-- КАРТОЧКА ДОХОДОВ -->
+        <div class="col-md-4 position-relative">
+            <div class="card balance-card income-card clickable-card @(showIncomeDropdown ? "active-card" : "")" 
+                @onclick="ToggleIncomeDropdown">
+                <div class="card-body d-flex justify-content-between align-items-center">
+                    <div>
+                        <h6 class="card-title mb-1">💰 Доходы</h6>
+                        <h3 class="card-text mb-0">@balance?.TotalIncome.ToString("N2", new System.Globalization.CultureInfo("ru-RU")) ₽</h3>
+                    </div>
+                    <div class="arrow-indicator @(showIncomeDropdown ? "rotated" : "")">
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <polyline points="6 9 12 15 18 9"></polyline>
+                        </svg>
+                    </div>
+                </div>
+            </div>
+
+            @if (showIncomeDropdown)
+            {
+                <div class="dropdown-list income-dropdown animate-dropdown">
+                    <div class="dropdown-header">Список доходов</div>
+                    <div class="dropdown-content" style="max-height: 300px; overflow-y: auto;">
+                        @foreach (var t in GetFilteredTransactionsByType("Income"))
+                        {
+                            <div class="dropdown-item">
+                                <span>@t.title</span>
+                                <span class="fw-bold text-success">+@t.amount.ToString("N2") ₽</span>
+                            </div>
+                        }
+                        @if (!GetFilteredTransactionsByType("Income").Any())
+                        {
+                            <div class="text-muted text-center p-2 small">Нет доходов за выбранный период</div>
+                        }
+                    </div>
+                </div>
+            }
+        </div>
+
+        <!-- КАРТОЧКА РАСХОДОВ -->
+        <div class="col-md-4 position-relative">
+            <div class="card balance-card expense-card clickable-card @(showExpenseDropdown ? "active-card" : "")" 
+                @onclick="ToggleExpenseDropdown">
+                <div class="card-body d-flex justify-content-between align-items-center">
+                    <div>
+                        <h6 class="card-title mb-1">💸 Расходы</h6>
+                        <h3 class="card-text mb-0">@balance?.TotalExpense.ToString("N2", new System.Globalization.CultureInfo("ru-RU")) ₽</h3>
+                    </div>
+                    <div class="arrow-indicator @(showExpenseDropdown ? "rotated" : "")">
+                        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <polyline points="6 9 12 15 18 9"></polyline>
+                        </svg>
+                    </div>
+                </div>
+            </div>
+
+            @if (showExpenseDropdown)
+            {
+                <div class="dropdown-list expense-dropdown animate-dropdown">
+                    <div class="dropdown-header">Список расходов</div>
+                    <div class="dropdown-content" style="max-height: 300px; overflow-y: auto;">
+                        @foreach (var t in GetFilteredTransactionsByType("Expense"))
+                        {
+                            <div class="dropdown-item">
+                                <span>@t.title</span>
+                                <span class="fw-bold text-danger">-@t.amount.ToString("N2") ₽</span>
+                            </div>
+                        }
+                        @if (!GetFilteredTransactionsByType("Expense").Any())
+                        {
+                            <div class="text-muted text-center p-2 small">Нет расходов за выбранный период</div>
+                        }
+                    </div>
+                </div>
+            }
+        </div>
+
+        <!-- КАРТОЧКА БАЛАНСА -->
+        <div class="col-md-4">
+            <div class="card balance-card @(balance?.Balance >= 0 ? "positive-balance" : "negative-balance")">
+                <div class="card-body">
+                    <h6 class="card-title">💵 Баланс</h6>
+                    <h3 class="card-text">@balance?.Balance.ToString("N2", new System.Globalization.CultureInfo("ru-RU")) ₽</h3>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Статистика за период -->
+    <div class="card mb-4">
+        <div class="card-body">
+            <h5>📅 Статистика за период</h5>
+            <div class="row g-3 align-items-end">
+                <div class="col-md-4">
+                    <label class="form-label">С даты</label>
+                    <input type="date" class="form-control" @bind="filterFrom" />
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label">По дату</label>
+                    <input type="date" class="form-control" @bind="filterTo" />
+                </div>
+                <div class="col-md-4">
+                    <button class="btn btn-primary w-100" @onclick="LoadStatistics">
+                        🔄 Обновить
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Вывод статистики -->
+    @if (isLoadingStats)
+    {
+        <p><em>Загрузка статистики...</em></p>
+    }
+    else if (statistics != null)
+    {
+        <div class="row mb-4">
+            <div class="col-md-6">
+                <div class="card mb-3">
+                    <div class="card-body">
+                        <h6>📈 Общая статистика</h6>
+                        <ul class="list-unstyled mb-0">
+                            <li><strong>Количество транзакций:</strong> @statistics.TransactionCount</li>
+                            <li><strong>Средний чек:</strong> @statistics.AverageTransaction.ToString("N2", new System.Globalization.CultureInfo("ru-RU")) ₽</li>
+                            <li><strong>Крупнейший доход:</strong> @statistics.LargestIncome.ToString("N2", new System.Globalization.CultureInfo("ru-RU")) ₽</li>
+                            <li><strong>Крупнейший расход:</strong> @statistics.LargestExpense.ToString("N2", new System.Globalization.CultureInfo("ru-RU")) ₽</li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-6">
+                <div class="card mb-3 h-100">
+                    <div class="card-body">
+                        <h6 class="mb-4">📊 Распределение бюджета</h6>
+                        
+                        @if (statistics != null)
+                        {
+                            var total = statistics.TotalIncome + statistics.TotalExpense;
+                            var incomePercent = total > 0 ? (statistics.TotalIncome / total * 100) : 0;
+                            var expensePercent = total > 0 ? (statistics.TotalExpense / total * 100) : 0;
+
+                            <div class="d-flex justify-content-between align-items-center mb-3 pb-3 border-bottom">
+                                <div class="d-flex align-items-center">
+                                    <span class="badge bg-success rounded-circle me-2" style="width: 10px; height: 10px;"></span>
+                                    <span class="fw-medium text-muted">Доходы</span>
+                                </div>
+                                <div class="text-end">
+                                    <div class="fw-bold fs-5" style="color: #198754;">@statistics.TotalIncome.ToString("N2", new System.Globalization.CultureInfo("ru-RU")) ₽</div>
+                                    <small class="text-muted">@incomePercent.ToString("F1")% от общего оборота</small>
+                                </div>
+                            </div>
+
+                            <div class="d-flex justify-content-between align-items-center">
+                                <div class="d-flex align-items-center">
+                                    <span class="badge bg-danger rounded-circle me-2" style="width: 10px; height: 10px;"></span>
+                                    <span class="fw-medium text-muted">Расходы</span>
+                                </div>
+                                <div class="text-end">
+                                    <div class="fw-bold fs-5" style="color: #dc3545;">@statistics.TotalExpense.ToString("N2", new System.Globalization.CultureInfo("ru-RU")) ₽</div>
+                                    <small class="text-muted">@expensePercent.ToString("F1")% от общего оборота</small>
+                                </div>
+                            </div>
+                        }
+                        else
+                        {
+                            <p class="text-muted small text-center py-4">Нажмите "Обновить", чтобы увидеть статистику.</p>
+                        }
+                    </div>
+                </div>
+            </div>
+        </div>
+    }
+
+    <!-- Список транзакций -->
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <h2 class="mb-0">Список транзакций</h2>
+        <button class="btn btn-success" @onclick="OpenAddModal">
+            <i class="bi bi-plus-circle"></i> Добавить транзакцию
+        </button>
+    </div>
+
+    <!-- Поле поиска -->
+    <div class="mb-3">
+        <input type="text" 
+               class="form-control" 
+               placeholder="🔍 Поиск по названию, сумме, дате, типу, категории, комментарию..."
+               @bind="searchQuery"
+               @bind:event="oninput"
+               style="max-width: 600px;" />
+        @if (!string.IsNullOrWhiteSpace(searchQuery))
+        {
+            <small class="text-muted">Найдено: @GetFilteredAndSortedTransactions().Count из @(transactions?.Count ?? 0)</small>
+        }
+    </div>
+
+    @if (transactions == null)
+    {
+        <p><em>Загрузка...</em></p>
+    }
+    else if (GetFilteredAndSortedTransactions().Count == 0)
+    {
+        <p>
+            @if (!string.IsNullOrWhiteSpace(searchQuery))
+            {
+                <span>Ничего не найдено по запросу "<strong>@searchQuery</strong>". <a href="#" @onclick:preventDefault @onclick="ClearSearch">Сбросить поиск</a></span>
+            }
+            else
+            {
+                <span>У вас пока нет транзакций. Нажмите "Добавить транзакцию" выше.</span>
+            }
+        </p>
+    }
+    else
+    {
+        <table class="table table-hover custom-table-striped">
+            <thead class="table-light">
+                <tr>
+                    <th @onclick='() => ToggleSort("title")' style="cursor: pointer;">
+                        Название @GetSortIndicator("title")
+                    </th>
+                    <th @onclick='() => ToggleSort("amount")' style="cursor: pointer;">
+                        Сумма @GetSortIndicator("amount")
+                    </th>
+                    
+                    <!-- ЗАГОЛОВОК ТИП С ФИЛЬТРОМ -->
+                    <th class="filter-header" @onclick:stopPropagation="true">
+                        <div class="d-flex align-items-center justify-content-between" @onclick="ToggleTypeFilter">
+                            <span>Тип @GetSortIndicator("type")</span>
+                            <i class="bi bi-funnel @(activeFilter == "Type" ? "text-primary" : "text-muted")"></i>
+                        </div>
+                        
+                        @if (activeFilter == "Type")
+                        {
+                            <div class="excel-filter-dropdown shadow-sm">
+                                <div class="d-flex justify-content-between mb-2">
+                                    <strong>Фильтр по типу</strong>
+                                    <button type="button" class="btn-close btn-sm" @onclick="() => activeFilter = null"></button>
+                                </div>
+                                <div class="mb-2">
+                                    <label class="form-check-label w-100">
+                                        <input type="checkbox" class="form-check-input me-2" 
+                                            @onchange="ToggleSelectAllTypes" 
+                                            checked="@selectedTypes.Count == availableTypes.Count" />
+                                        (Выделить все)
+                                    </label>
+                                </div>
+                                @foreach (var type in availableTypes)
+                                {
+                                    <div class="form-check">
+                                        <input class="form-check-input" type="checkbox" 
+                                            id="type-@type" 
+                                            value="@type" 
+                                            checked="@selectedTypes.Contains(type)"
+                                            @onchange="e => ToggleTypeSelection(type, e.Value as bool? ?? false)" />
+                                        <label class="form-check-label" for="type-@type">
+                                            @(type == "Income" ? "Доход" : "Расход")
+                                        </label>
+                                    </div>
+                                }
+                                <div class="mt-3 text-end">
+                                    <button class="btn btn-sm btn-primary" @onclick="ApplyFilters">Применить</button>
+                                    <button class="btn btn-sm btn-outline-secondary ms-1" @onclick="ClearTypeFilter">Сброс</button>
+                                </div>
+                            </div>
+                        }
+                    </th>
+                    
+                    <!-- ЗАГОЛОВОК КАТЕГОРИЯ С ФИЛЬТРОМ -->
+                    <th class="filter-header" @onclick:stopPropagation="true">
+                        <div class="d-flex align-items-center justify-content-between" @onclick="ToggleCategoryFilter">
+                            <span>Категория @GetSortIndicator("category")</span>
+                            <i class="bi bi-funnel @(activeFilter == "Category" ? "text-primary" : "text-muted")"></i>
+                        </div>
+
+                        @if (activeFilter == "Category")
+                        {
+                            <div class="excel-filter-dropdown shadow-sm">
+                                <div class="d-flex justify-content-between mb-2">
+                                    <strong>Фильтр по категории</strong>
+                                    <button type="button" class="btn-close btn-sm" @onclick="() => activeFilter = null"></button>
+                                </div>
+                                <div class="mb-2">
+                                    <label class="form-check-label w-100">
+                                        <input type="checkbox" class="form-check-input me-2" 
+                                            @onchange="ToggleSelectAllCategories" 
+                                            checked="@selectedCategories.Count == availableCategories.Count" />
+                                        (Выделить все)
+                                    </label>
+                                </div>
+                                @foreach (var cat in availableCategories)
+                                {
+                                    <div class="form-check">
+                                        <input class="form-check-input" type="checkbox" 
+                                            id="cat-@cat" 
+                                            value="@cat" 
+                                            checked="@selectedCategories.Contains(cat)"
+                                            @onchange="e => ToggleCategorySelection(cat, e.Value as bool? ?? false)" />
+                                        <label class="form-check-label" for="cat-@cat">
+                                            @GetCategoryIcon(cat) @cat
+                                        </label>
+                                    </div>
+                                }
+                                <div class="mt-3 text-end">
+                                    <button class="btn btn-sm btn-primary" @onclick="ApplyFilters">Применить</button>
+                                    <button class="btn btn-sm btn-outline-secondary ms-1" @onclick="ClearCategoryFilter">Сброс</button>
+                                </div>
+                            </div>
+                        }
+                    </th>
+
+                    <th @onclick='() => ToggleSort("date")' style="cursor: pointer;">
+                        Дата @GetSortIndicator("date")
+                    </th>
+                    <th style="width: 350px;">Действия</th>
+                </tr>
+            </thead>
+            <tbody>
+                @foreach (var t in GetFilteredAndSortedTransactions())
+                {
+                    var rowClass = t.type == "Income" ? "row-income" : "row-expense";
+
+                    <tr class="@rowClass transaction-row">
+                        <td class="align-middle">@t.title</td>
+                        <td class="align-middle fw-bold amount-cell">
+                            @t.amount.ToString("N2", new System.Globalization.CultureInfo("ru-RU"))
+                        </td>
+                        <td class="align-middle">@(t.type == "Income" ? "Доход" : "Расход")</td>
+                        <td class="align-middle">@GetCategoryIcon(t.category) @t.category</td>
+                        <td class="align-middle text-muted small">@t.date.ToString("dd.MM.yyyy HH:mm")</td>
+                        <td class="align-middle">
+                            <div class="d-flex align-items-center gap-1" style="position: relative;">
+                                @if (!string.IsNullOrWhiteSpace(t.comment))
+                                {
+                                    <div class="btn-group" style="position: relative; display: inline-block;">
+                                        <button class="btn btn-sm btn-info text-white" 
+                                                @onclick="() => ToggleComment(t)"
+                                                style="cursor: pointer;">
+                                            <span>💬 Комментарий</span>
+                                        </button>
+                                        
+                                        @if (showCommentPopup == t.id)
+                                        {
+                                            <div class="comment-popup-dark" 
+                                                style="position: absolute; top: 100%; left: 0; z-index: 1000; margin-top: 5px; background-color: #212529; border: 1px solid #495057; border-radius: 0.375rem; padding: 10px; min-width: 250px; max-width: 400px; box-shadow: 0 4px 8px rgba(0,0,0,0.3);">
+                                                <textarea class="form-control-dark" @bind="commentText" rows="3" placeholder="Введите комментарий..." style="resize: both; min-width: 200px; max-width: 100%; min-height: 60px; max-height: 200px; color: #ffffff;"></textarea>
+                                                <div class="mt-2 text-end">
+                                                    <button class="btn btn-sm btn-success" @onclick="() => SaveComment(t)">Сохранить</button>
+                                                    <button class="btn btn-sm btn-secondary ms-1" @onclick="() => CloseCommentPopup()">Закрыть</button>
+                                                </div>
+                                            </div>
+                                        }
+                                    </div>
+                                }
+                                
+                                <button class="btn btn-sm btn-secondary" @onclick="() => OpenEditModal(t)">Изменить</button>
+                                <button class="btn btn-sm btn-danger" @onclick="() => ConfirmDelete(t)">Удалить</button>
+                            </div>
+                        </td>
+                    </tr>
+                }
+            </tbody>
+        </table>
+    }
+}
+
+<!-- МОДАЛЬНОЕ ОКНО: Добавление транзакции (тёмное) -->
+@if (showAddModal)
+{
+    <div class="modal-overlay" @onclick="CloseAddModal">
+        <div class="modal-content-dark" @onclick:stopPropagation="true">
+            <div class="modal-header-dark">
+                <h5 class="modal-title">Добавить транзакцию</h5>
+                <button type="button" class="btn-close btn-close-white" @onclick="CloseAddModal"></button>
+            </div>
+            <div class="modal-body-dark">
+                @if (!string.IsNullOrEmpty(addMessage))
+                {
+                    <div class="alert alert-@(addIsSuccess ? "success" : "danger")">@addMessage</div>
+                }
+
+                <div class="mb-3">
+                    <label class="form-label">Название (необязательно)</label>
+                    <input type="text" class="form-control-dark" @bind="addModel.Title" 
+                           placeholder="Если пусто — будет использована категория" />
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label">Сумма</label>
+                    <input type="number" step="1" class="form-control-dark" @bind="addModel.Amount" required />
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label">Тип</label>
+                    <select class="form-select-dark" @bind="addModel.Type" @bind:after="OnAddTypeChanged">
+                        <option value="Income">Доход</option>
+                        <option value="Expense">Расход</option>
+                    </select>
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label">Категория</label>
+                    @if (addModel.Type == "Income")
+                    {
+                        <input type="text" class="form-control-dark" value="💰 Доход" disabled />
+                    }
+                    else
+                    {
+                        <select class="form-select-dark" @bind="addModel.Category" required>
+                            @foreach (var cat in categories)
+                            {
+                                <option value="@cat">@GetCategoryIcon(cat) @cat</option>
+                            }
+                        </select>
+                    }
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label">Дата</label>
+                    <input type="datetime-local" class="form-control-dark" @bind="addModel.Date" required />
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label">Комментарий (необязательно)</label>
+                    <textarea class="form-control-dark" @bind="addModel.Comment" rows="3"></textarea>
+                </div>
+            </div>
+            <div class="modal-footer-dark">
+                <button type="button" class="btn btn-secondary" @onclick="CloseAddModal">Закрыть</button>
+                <button type="button" class="btn btn-success" @onclick="SubmitAddForm" disabled="@isAdding">
+                    @(isAdding ? "Сохранение..." : "Сохранить")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+<!-- МОДАЛЬНОЕ ОКНО: Редактирование транзакции (тёмное) -->
+@if (showEditModal && editTransaction != null)
+{
+    <div class="modal-overlay" @onclick="CloseEditModal">
+        <div class="modal-content-dark" @onclick:stopPropagation="true">
+            <div class="modal-header-dark">
+                <h5 class="modal-title">Изменить транзакцию</h5>
+                <button type="button" class="btn-close btn-close-white" @onclick="CloseEditModal"></button>
+            </div>
+            <div class="modal-body-dark">
+                @if (!string.IsNullOrEmpty(editMessage))
+                {
+                    <div class="alert alert-@(editIsSuccess ? "success" : "danger")">@editMessage</div>
+                }
+
+                <div class="mb-3">
+                    <label class="form-label">Название (необязательно)</label>
+                    <input type="text" class="form-control-dark" @bind="editModel.Title" 
+                           placeholder="Если пусто — будет использована категория" />
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label">Сумма</label>
+                    <input type="number" step="1" class="form-control-dark" @bind="editModel.Amount" required />
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label">Тип</label>
+                    <select class="form-select-dark" @bind="editModel.Type" @bind:after="OnEditTypeChanged">
+                        <option value="Income">Доход</option>
+                        <option value="Expense">Расход</option>
+                    </select>
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label">Категория</label>
+                    @if (editModel.Type == "Income")
+                    {
+                        <input type="text" class="form-control-dark" value="💰 Доход" disabled />
+                    }
+                    else
+                    {
+                        <select class="form-select-dark" @bind="editModel.Category" required>
+                            @foreach (var cat in categories)
+                            {
+                                <option value="@cat">@GetCategoryIcon(cat) @cat</option>
+                            }
+                        </select>
+                    }
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label">Дата</label>
+                    <input type="datetime-local" class="form-control-dark" @bind="editModel.Date" required />
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label">Комментарий (необязательно)</label>
+                    <textarea class="form-control-dark" @bind="editModel.Comment" rows="3"></textarea>
+                </div>
+            </div>
+            <div class="modal-footer-dark">
+                <button type="button" class="btn btn-secondary" @onclick="CloseEditModal">Закрыть</button>
+                <button type="button" class="btn btn-primary" @onclick="SubmitEditForm" disabled="@isEditing">
+                    @(isEditing ? "Сохранение..." : "Сохранить изменения")
+                </button>
+            </div>
+        </div>
+    </div>
+}
+
+<!-- МОДАЛЬНОЕ ОКНО: Подтверждение удаления (тёмное) -->
+@if (showDeleteModal)
+{
+    <div class="modal-overlay" @onclick="CloseDeleteModal">
+        <div class="modal-content-dark" @onclick:stopPropagation="true">
+            <div class="modal-header-dark">
+                <h5 class="modal-title">Подтверждение удаления</h5>
+                <button type="button" class="btn-close btn-close-white" @onclick="CloseDeleteModal"></button>
+            </div>
+            <div class="modal-body-dark">
+                <p>Вы действительно хотите удалить транзакцию?</p>
+                <p><strong>@(transactionToDelete?.title)</strong> - @(transactionToDelete?.amount.ToString("F2"))</p>
+            </div>
+            <div class="modal-footer-dark">
+                <button type="button" class="btn btn-secondary" @onclick="CloseDeleteModal">Отмена</button>
+                <button type="button" class="btn btn-danger" @onclick="DeleteTransaction">Удалить</button>
+            </div>
+        </div>
+    </div>
+}
+@code {
+    [Inject] private IJSRuntime JSRuntime { get; set; } = null!;
+    private DotNetObjectReference<FetchData>? _dotNetRef;
+    private bool _keyboardAttached;
+
+    private List<TransactionDto>? transactions;
+    private List<string> categories = new();
+    private void ToggleTypeFilter() => ToggleFilter("Type");
+    private void ToggleCategoryFilter() => ToggleFilter("Category");
+    // СОРТИРОВКА
+    private string? sortField;
+    private bool sortAscending = false;
+
+    // ПОИСК
+    private string searchQuery = "";
+
+    // БАЛАНС И СТАТИСТИКА
+    private BalanceResponse? balance;
+    private StatisticsResponse? statistics;
+    private bool isLoadingStats;
+    private DateTime? filterFrom;
+    private DateTime? filterTo;
+
+    // Иконки для категорий
+    private static readonly Dictionary<string, string> CategoryIcons = new()
+    {
+        { "Продукты", "🛒" },
+        { "Развлечения", "🎮" },
+        { "Транспорт", "🚗" },
+        { "Здоровье", "💊" },
+        { "Образование", "📚" },
+        { "Путешествия", "✈️" },
+        { "Коммунальные услуги", "💡" },
+        { "Одежда и обувь", "👟" },
+        { "Дом и сад", "🏡" },
+        { "Электроника", "📱" },
+        { "Красота и уход за собой", "💅" },
+        { "Спорт и фитнес", "🏋️" },
+        { "Подарки и праздники", "🎁" },
+        { "Другое", "📦" },
+        { "Доход", "💰" }
+    };
+
+    private string GetCategoryIcon(string category)
+    {
+        return CategoryIcons.TryGetValue(category, out var icon) ? icon : "📦";
+    }
+
+    // Для удаления
+    private bool showDeleteModal;
+    private TransactionDto? transactionToDelete;
+    
+    // Для добавления
+    private bool showAddModal;
+    private bool isAdding;
+    private string addMessage = "";
+    private bool addIsSuccess;
+    private AddTransactionModel addModel = new() 
+    { 
+        Date = DateTime.Now, 
+        Type = "Income", 
+        Category = "Доход" 
+    };
+
+    // Для редактирования
+    private bool showEditModal;
+    private bool isEditing;
+    private string editMessage = "";
+    private bool editIsSuccess;
+    private TransactionDto? editTransaction;
+    private EditTransactionModel editModel = new();
+
+    // Для popup с комментарием
+    private int? showCommentPopup;
+    private string commentText = "";
+
+    // === СОСТОЯНИЕ EXCEL-ФИЛЬТРОВ ===
+    private string? activeFilter; // "Type", "Category" или null
+    private HashSet<string> selectedTypes = new();
+    private HashSet<string> selectedCategories = new();
+    private List<string> availableTypes = new();
+    private List<string> availableCategories = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (AuthService.IsAuthenticated())
+        {
+            await LoadTransactions();
+            await LoadCategories();
+            await LoadBalance();
+        }
+    }
+
+    private async Task LoadTransactions()
+    {
+        transactions = await Http.GetFromJsonAsync<List<TransactionDto>>("api/transactions");
+        // ВАЖНО: Обновляем списки для фильтров сразу после загрузки данных
+        UpdateAvailableFilters();
+    }
+
+    private async Task LoadCategories()
+    {
+        categories = await Http.GetFromJsonAsync<List<string>>("api/transactions/categories") 
+                     ?? new List<string>();
+    }
+
+    // ===== БАЛАНС И СТАТИСТИКА =====
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            await JSRuntime.InvokeVoidAsync("eval", @"
+                document.addEventListener('click', function(event) {
+                    if (!event.target.closest('.balance-cards-container') && 
+                        !event.target.closest('th')) {
+                        // Можно добавить логику закрытия фильтров при клике вне
+                    }
+                });
+            ");
+        }
+        
+        await base.OnAfterRenderAsync(firstRender);
+    }
+
+    private async Task LoadBalance()
+    {
+        try
+        {
+            balance = await Http.GetFromJsonAsync<BalanceResponse>("api/transactions/balance");
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Ошибка загрузки баланса: {ex.Message}");
+        }
+    }
+
+    private async Task LoadStatistics()
+    {
+        isLoadingStats = true;
+        statistics = null;
+
+        try
+        {
+            var url = "api/transactions/statistics";
+            var parameters = new List<string>();
+            
+            if (filterFrom.HasValue) parameters.Add($"from={filterFrom.Value:yyyy-MM-dd}");
+            if (filterTo.HasValue) parameters.Add($"to={filterTo.Value:yyyy-MM-dd}");
+
+            if (parameters.Count > 0) url += "?" + string.Join("&", parameters);
+
+            statistics = await Http.GetFromJsonAsync<StatisticsResponse>(url);
+            
+            if (statistics != null)
+            {
+                var total = statistics.TotalIncome + statistics.TotalExpense;
+                var incPct = total > 0 ? (statistics.TotalIncome / total * 100) : 0;
+                var expPct = total > 0 ? (statistics.TotalExpense / total * 100) : 0;
+                
+                await JSRuntime.InvokeVoidAsync("statisticsBar.update", 
+                    "stat-income-bar", "stat-expense-bar", incPct, expPct);
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Ошибка загрузки статистики: {ex.Message}");
+        }
+        finally
+        {
+            isLoadingStats = false;
+            StateHasChanged();
+        }
+    }
+
+    // ===== СОРТИРОВКА =====
+    private void ToggleSort(string field)
+    {
+        if (sortField == field) sortAscending = !sortAscending;
+        else { sortField = field; sortAscending = false; }
+    }
+
+    private string GetSortIndicator(string field)
+    {
+        if (sortField != field) return "";
+        return sortAscending ? "▲" : "▼";
+    }
+
+    private void ClearSearch() { searchQuery = ""; }
+
+    // ===== ОБЪЕДИНЕННЫЙ МЕТОД ФИЛЬТРАЦИИ И СОРТИРОВКИ =====
+    private List<TransactionDto> GetFilteredAndSortedTransactions()
+    {
+        if (transactions == null) return new List<TransactionDto>();
+
+        var result = transactions.AsEnumerable();
+
+        // 1. Текстовый поиск
+        if (!string.IsNullOrWhiteSpace(searchQuery))
+        {
+            var query = searchQuery.ToLower();
+            result = result.Where(t =>
+                (t.title?.ToLower().Contains(query) ?? false) ||
+                t.amount.ToString().Contains(query) ||
+                t.date.ToString("dd.MM.yyyy HH:mm").Contains(query) ||
+                t.type.ToLower().Contains(query) ||
+                ((t.type == "Income" ? "доход" : "расход").Contains(query)) ||
+                (t.category?.ToLower().Contains(query) ?? false) ||
+                (t.comment?.ToLower().Contains(query) ?? false)
+            );
+        }
+
+        // 2. Excel-подобные фильтры по чекбоксам
+        if (selectedTypes.Count < availableTypes.Count && selectedTypes.Count > 0)
+        {
+            result = result.Where(t => selectedTypes.Contains(t.type));
+        }
+
+        if (selectedCategories.Count < availableCategories.Count && selectedCategories.Count > 0)
+        {
+            result = result.Where(t => selectedCategories.Contains(t.category));
+        }
+
+        // 3. Сортировка
+        if (!string.IsNullOrEmpty(sortField))
+        {
+            result = sortField switch
+            {
+                "title" => sortAscending 
+                    ? result.OrderBy(t => t.title, StringComparer.OrdinalIgnoreCase) 
+                    : result.OrderByDescending(t => t.title, StringComparer.OrdinalIgnoreCase),
+                "amount" => sortAscending 
+                    ? result.OrderBy(t => t.amount) 
+                    : result.OrderByDescending(t => t.amount),
+                "type" => sortAscending 
+                    ? result.OrderBy(t => t.type) 
+                    : result.OrderByDescending(t => t.type),
+                "category" => sortAscending 
+                    ? result.OrderBy(t => t.category, StringComparer.OrdinalIgnoreCase) 
+                    : result.OrderByDescending(t => t.category, StringComparer.OrdinalIgnoreCase),
+                "date" => sortAscending 
+                    ? result.OrderBy(t => t.date) 
+                    : result.OrderByDescending(t => t.date),
+                _ => result
+            };
+        }
+
+        return result.ToList();
+    }
+
+    // ===== ЛОГИКА EXCEL-ФИЛЬТРОВ =====
+    private void UpdateAvailableFilters()
+    {
+        if (transactions == null) return;
+
+        availableTypes = transactions.Select(t => t.type).Distinct().OrderBy(t => t).ToList();
+        availableCategories = transactions.Select(t => t.category).Distinct().OrderBy(c => c).ToList();
+
+        // По умолчанию выбираем всё
+        if (!selectedTypes.Any()) selectedTypes = new HashSet<string>(availableTypes);
+        if (!selectedCategories.Any()) selectedCategories = new HashSet<string>(availableCategories);
+    }
+
+    private void ToggleFilter(string filterName)
+    {
+        activeFilter = (activeFilter == filterName) ? null : filterName;
+    }
+
+    private void ToggleTypeSelection(string type, bool isChecked)
+    {
+        if (isChecked) selectedTypes.Add(type); else selectedTypes.Remove(type);
+    }
+
+    private void ToggleSelectAllTypes(ChangeEventArgs e)
+    {
+        var isChecked = e.Value as bool? ?? false;
+        selectedTypes = isChecked ? new HashSet<string>(availableTypes) : new HashSet<string>();
+    }
+
+    private void ClearTypeFilter()
+    {
+        selectedTypes = new HashSet<string>(availableTypes);
+        ApplyFilters();
+    }
+
+    private void ToggleCategorySelection(string category, bool isChecked)
+    {
+        if (isChecked) selectedCategories.Add(category); else selectedCategories.Remove(category);
+    }
+
+    private void ToggleSelectAllCategories(ChangeEventArgs e)
+    {
+        var isChecked = e.Value as bool? ?? false;
+        selectedCategories = isChecked ? new HashSet<string>(availableCategories) : new HashSet<string>();
+    }
+
+    private void ClearCategoryFilter()
+    {
+        selectedCategories = new HashSet<string>(availableCategories);
+        ApplyFilters();
+    }
+
+    private void ApplyFilters()
+    {
+        activeFilter = null;
+        StateHasChanged();
+    }
+
+    // ===== JS INTEROP ДЛЯ ESCAPE =====
+    [JSInvokable]
+    public async Task OnEscapePressed()
+    {
+        if (showAddModal) await CloseAddModal();
+        else if (showEditModal) await CloseEditModal();
+        else if (showDeleteModal) await CloseDeleteModal();
+        else if (showCommentPopup.HasValue) CloseCommentPopup();
+        else if (activeFilter != null) activeFilter = null; // Закрыть фильтр по Escape
+        
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private async Task AttachKeyboardListener()
+    {
+        if (!_keyboardAttached)
+        {
+            _dotNetRef ??= DotNetObjectReference.Create(this);
+            await JSRuntime.InvokeVoidAsync("financeTrackerKeyboard.attach", _dotNetRef);
+            _keyboardAttached = true;
+        }
+    }
+
+    private async Task DetachKeyboardIfNeeded()
+    {
+        if (_keyboardAttached && !showAddModal && !showEditModal && !showDeleteModal)
+        {
+            await JSRuntime.InvokeVoidAsync("financeTrackerKeyboard.detach");
+            _keyboardAttached = false;
+        }
+    }
+
+    // ===== КОММЕНТАРИИ =====
+    private void ToggleComment(TransactionDto transaction)
+    {
+        if (showCommentPopup == transaction.id) CloseCommentPopup();
+        else { showCommentPopup = transaction.id; commentText = transaction.comment ?? ""; }
+    }
+
+    private void CloseCommentPopup() { showCommentPopup = null; commentText = ""; }
+
+    private async Task SaveComment(TransactionDto transaction)
+    {
+        if (transaction == null) return;
+
+        try
+        {
+            var patchPayload = new Dictionary<string, string?> 
+            { { "Comment", string.IsNullOrWhiteSpace(commentText) ? null : commentText } };
+
+            var json = System.Text.Json.JsonSerializer.Serialize(patchPayload);
+            var content = new StringContent(json, System.Text.Encoding.UTF8, "application/json");
+
+            var request = new HttpRequestMessage(HttpMethod.Patch, $"api/transactions/{transaction.id}")
+            { Content = content };
+
+            var response = await Http.SendAsync(request);
+
+            if (response.IsSuccessStatusCode)
+            {
+                CloseCommentPopup();
+                await LoadTransactions();
+            }
+            else
+            {
+                var errorContent = await response.Content.ReadAsStringAsync();
+                Console.WriteLine($"Ошибка сохранения комментария: {errorContent}");
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Ошибка сети при сохранении комментария: {ex.Message}");
+        }
+    }
+
+    // ===== ДОБАВЛЕНИЕ =====
+    private async Task OpenAddModal()
+    {
+        addMessage = ""; showAddModal = true; await AttachKeyboardListener();
+    }
+
+    private async Task CloseAddModal()
+    {
+        showAddModal = false; addMessage = ""; await DetachKeyboardIfNeeded();
+    }
+
+    private void OnAddTypeChanged()
+    {
+        if (addModel.Type == "Income") addModel.Category = "Доход";
+        else addModel.Category = categories.FirstOrDefault() ?? "Другое";
+    }
+
+    private async Task SubmitAddForm()
+    {
+        isAdding = true; addMessage = ""; addIsSuccess = false;
+
+        try
+        {
+            var request = new
+            {
+                Amount = addModel.Amount, Type = addModel.Type, Date = addModel.Date,
+                Category = addModel.Category, CustomCategory = addModel.CustomCategory,
+                Title = string.IsNullOrWhiteSpace(addModel.Title) ? null : addModel.Title,
+                Comment = string.IsNullOrWhiteSpace(addModel.Comment) ? null : addModel.Comment
+            };
+
+            var response = await Http.PostAsJsonAsync("api/transactions", request);
+
+            if (response.IsSuccessStatusCode)
+            {
+                addIsSuccess = true; addMessage = "Транзакция успешно добавлена!";
+                await LoadTransactions(); await LoadBalance();
+                
+                addModel = new AddTransactionModel { Date = DateTime.Now, Type = "Income", Category = "Доход" };
+                
+                await Task.Delay(1500); await CloseAddModal();
+            }
+            else
+            {
+                var errorContent = await response.Content.ReadAsStringAsync();
+                try 
+                {
+                    using var doc = System.Text.Json.JsonDocument.Parse(errorContent);
+                    var root = doc.RootElement;
+                    string? errorMsg = null;
+                    
+                    foreach (var prop in root.EnumerateObject())
+                    {
+                        if (prop.Name.Equals("message", StringComparison.OrdinalIgnoreCase))
+                        { errorMsg = prop.Value.GetString(); break; }
+                    }
+                    addMessage = errorMsg ?? "Произошла ошибка при сохранении транзакции.";
+                }
+                catch { addMessage = errorContent.Length > 100 ? errorContent.Substring(0, 100) + "..." : errorContent; }
+            }
+        }
+        catch (Exception ex) { addMessage = $"Ошибка сети: {ex.Message}"; }
+        finally { isAdding = false; }
+    }
+
+    // ===== РЕДАКТИРОВАНИЕ =====
+    private async Task OpenEditModal(TransactionDto transaction)
+    {
+        editTransaction = transaction;
+        
+        var typeMapping = new Dictionary<string, string>
+        {
+            { "Расход", "Expense" }, { "Доход", "Income" },
+            { "Expense", "Expense" }, { "Income", "Income" }
+        };
+
+        var englishType = typeMapping.ContainsKey(transaction.type) 
+            ? typeMapping[transaction.type] : "Expense";
+
+        editModel = new EditTransactionModel
+        {
+            Amount = transaction.amount, Type = englishType, Date = transaction.date,
+            Category = transaction.category, CustomCategory = transaction.customCategory,
+            Title = transaction.title, Comment = transaction.comment
+        };
+        
+        editMessage = ""; showEditModal = true; StateHasChanged(); await AttachKeyboardListener();
+    }
+
+    private async Task CloseEditModal()
+    {
+        showEditModal = false; editTransaction = null; editMessage = ""; await DetachKeyboardIfNeeded();
+    }
+
+    private void OnEditTypeChanged()
+    {
+        if (editModel.Type == "Income") editModel.Category = "Доход";
+        else editModel.Category = categories.FirstOrDefault() ?? "Другое";
+    }
+
+    private async Task SubmitEditForm()
+    {
+        if (editTransaction == null) return;
+
+        isEditing = true; editMessage = ""; editIsSuccess = false;
+
+        try
+        {
+            var request = new
+            {
+                Amount = editModel.Amount, Type = editModel.Type, Date = editModel.Date,
+                Category = editModel.Category, CustomCategory = editModel.CustomCategory,
+                Title = string.IsNullOrWhiteSpace(editModel.Title) ? null : editModel.Title,
+                Comment = string.IsNullOrWhiteSpace(editModel.Comment) ? null : editModel.Comment
+            };
+
+            var response = await Http.PutAsJsonAsync($"api/transactions/{editTransaction.id}", request);
+
+            if (response.IsSuccessStatusCode)
+            {
+                editIsSuccess = true; editMessage = "Транзакция успешно изменена!";
+                await LoadTransactions(); await LoadBalance();
+                
+                await Task.Delay(1500); await CloseEditModal();
+            }
+            else
+            {
+                var errorContent = await response.Content.ReadAsStringAsync();
+                try 
+                {
+                    using var doc = System.Text.Json.JsonDocument.Parse(errorContent);
+                    var root = doc.RootElement;
+                    string? errorMsg = null;
+                    
+                    foreach (var prop in root.EnumerateObject())
+                    {
+                        if (prop.Name.Equals("message", StringComparison.OrdinalIgnoreCase))
+                        { errorMsg = prop.Value.GetString(); break; }
+                    }
+                    editMessage = errorMsg ?? "Ошибка обновления транзакции.";
+                }
+                catch { editMessage = errorContent.Length > 100 ? errorContent.Substring(0, 100) + "..." : errorContent; }
+            }
+        }
+        catch (Exception ex) { editMessage = $"Ошибка сети: {ex.Message}"; }
+        finally { isEditing = false; }
+    }
+
+    // ===== УДАЛЕНИЕ =====
+    private async Task ConfirmDelete(TransactionDto transaction)
+    {
+        transactionToDelete = transaction; showDeleteModal = true; await AttachKeyboardListener();
+    }
+
+    private async Task CloseDeleteModal()
+    {
+        showDeleteModal = false; transactionToDelete = null; await DetachKeyboardIfNeeded();
+    }
+
+    private async Task DeleteTransaction()
+    {
+        if (transactionToDelete != null)
+        {
+            try
+            {
+                var response = await Http.DeleteAsync($"api/transactions/{transactionToDelete.id}");
+                if (response.IsSuccessStatusCode) { await LoadTransactions(); await LoadBalance(); }
+            }
+            catch (Exception ex) { Console.WriteLine($"Ошибка удаления: {ex.Message}"); }
+        }
+        await CloseDeleteModal();
+    }
+
+    // Состояние выпадающих списков баланса
+    private bool showIncomeDropdown = false;
+    private bool showExpenseDropdown = false;
+
+    private void ToggleIncomeDropdown()
+    { showIncomeDropdown = !showIncomeDropdown; showExpenseDropdown = false; }
+
+    private void ToggleExpenseDropdown()
+    { showExpenseDropdown = !showExpenseDropdown; showIncomeDropdown = false; }
+
+    private List<TransactionDto> GetFilteredTransactionsByType(string type)
+    {
+        return GetFilteredAndSortedTransactions()
+            .Where(t => t.type == type)
+            .Take(10)
+            .ToList();
+    }
+
+    // ===== МОДЕЛИ =====
+    public class TransactionDto
+    {
+        public int id { get; set; }
+        public decimal amount { get; set; }
+        public string type { get; set; } = string.Empty;
+        public DateTime date { get; set; }
+        public string category { get; set; } = string.Empty;
+        public string? customCategory { get; set; }
+        public string title { get; set; } = string.Empty;
+        public string? comment { get; set; }
+    }
+
+    public class AddTransactionModel
+    {
+        public decimal Amount { get; set; }
+        public string Type { get; set; } = "Income";
+        public DateTime Date { get; set; }
+        public string Category { get; set; } = "Другое";
+        public string? CustomCategory { get; set; }
+        public string? Title { get; set; }
+        public string? Comment { get; set; }
+    }
+
+    public class EditTransactionModel
+    {
+        public decimal Amount { get; set; }
+        public string Type { get; set; } = "Income";
+        public DateTime Date { get; set; }
+        public string Category { get; set; } = "Другое";
+        public string? CustomCategory { get; set; }
+        public string? Title { get; set; }
+        public string? Comment { get; set; }
+    }
+
+    public class BalanceResponse
+    {
+        public decimal TotalIncome { get; set; }
+        public decimal TotalExpense { get; set; }
+        public decimal Balance { get; set; }
+    }
+
+    public class StatisticsResponse
+    {
+        public decimal TotalIncome { get; set; }
+        public decimal TotalExpense { get; set; }
+        public decimal Balance { get; set; }
+        public int TransactionCount { get; set; }
+        public decimal AverageTransaction { get; set; }
+        public decimal LargestIncome { get; set; }
+        public decimal LargestExpense { get; set; }
+        public DateTime? PeriodFrom { get; set; }
+        public DateTime? PeriodTo { get; set; }
+    }
+}

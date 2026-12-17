@@ -1,0 +1,169 @@
+@page "/add-transaction"
+@using System.Net.Http.Json
+@inject HttpClient Http
+@inject Services.AuthService AuthService
+@inject NavigationManager Navigation
+
+<PageTitle>Новая транзакция</PageTitle>
+
+<h1>Добавить транзакцию</h1>
+
+@if (!AuthService.IsAuthenticated())
+{
+    <div class="alert alert-warning">
+        Ну блин, <a href="/login">войдите в систему</a>.
+    </div>
+}
+else
+{
+    @if (!string.IsNullOrEmpty(message))
+    {
+        <div class="alert alert-@(isSuccess ? "success" : "danger")">@message</div>
+    }
+
+    <div class="row">
+        <div class="col-md-6">
+            <form @onsubmit="SubmitForm">
+                <div class="mb-3">
+                    <label class="form-label">Название (необязательно)</label>
+                    <input type="text" class="form-control" @bind="model.Title" 
+                           placeholder="Если пусто — будет использована категория" />
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label">Сумма</label>
+                    <input type="number" step="1" class="form-control" @bind="model.Amount" required />
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label">Тип</label>
+                    <select class="form-select" @bind="model.Type" @bind:after="OnTypeChanged">
+                        <option value="Income">Доход</option>
+                        <option value="Expense">Расход</option>
+                    </select>
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label">Категория</label>
+                    @if (model.Type == "Income")
+                    {
+                        <input type="text" class="form-control" value="Доход" disabled />
+                    }
+                    else
+                    {
+                        <select class="form-select" @bind="model.Category" required>
+                            @foreach (var cat in categories)
+                            {
+                                <option value="@cat">@cat</option>
+                            }
+                        </select>
+                    }
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label">Дата</label>
+                    <input type="datetime-local" class="form-control" @bind="model.Date" required />
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label">Комментарий (необязательно)</label>
+                    <textarea class="form-control" @bind="model.Comment" rows="3"></textarea>
+                </div>
+
+                <button type="submit" class="btn btn-primary" disabled="@isLoading">
+                    @(isLoading ? "Сохранение..." : "Сохранить")
+                </button>
+                <a href="/fetchdata" class="btn btn-secondary ms-2">Отмена</a>
+            </form>
+        </div>
+    </div>
+}
+
+@code {
+    private bool isLoading;
+    private string message = "";
+    private bool isSuccess;
+    private List<string> categories = new();
+    
+    private TransactionRequest model = new() 
+    { 
+        Date = DateTime.Now, 
+        Type = "Income", 
+        Category = "Доход" 
+    };
+
+    protected override async Task OnInitializedAsync()
+    {
+        // Загружаем список категорий с сервера
+        categories = await Http.GetFromJsonAsync<List<string>>("api/transactions/categories") 
+                     ?? new List<string>();
+    }
+
+    private void OnTypeChanged()
+    {
+        
+        if (model.Type == "Income")
+        {
+            model.Category = "Доход";
+        }
+        else
+        {
+            model.Category = categories.FirstOrDefault() ?? "Другое";
+        }
+    }
+
+    private async Task SubmitForm()
+    {
+        isLoading = true;
+        message = "";
+        isSuccess = false;
+
+        try
+        {
+            // Если название пустое — отправляем null, чтобы сервер подставил категорию
+            var request = new TransactionRequest
+            {
+                Amount = model.Amount,
+                Type = model.Type,
+                Date = model.Date,
+                Category = model.Category,
+                CustomCategory = model.CustomCategory,
+                Title = string.IsNullOrWhiteSpace(model.Title) ? null : model.Title,
+                Comment = string.IsNullOrWhiteSpace(model.Comment) ? null : model.Comment
+            };
+
+            var response = await Http.PostAsJsonAsync("api/transactions", request);
+
+            if (response.IsSuccessStatusCode)
+            {
+                isSuccess = true;
+                message = "Транзакция успешно добавлена!";
+                model = new TransactionRequest { Date = DateTime.Now, Type = "Income", Category = "Доход" };
+            }
+            else
+            {
+                var error = await response.Content.ReadAsStringAsync();
+                message = $"Ошибка: {error}";
+            }
+        }
+        catch (Exception ex)
+        {
+            message = $"Ошибка сети: {ex.Message}";
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    public class TransactionRequest
+    {
+        public decimal Amount { get; set; }
+        public string Type { get; set; } = "Income";
+        public DateTime Date { get; set; }
+        public string Category { get; set; } = "Другое";
+        public string? CustomCategory { get; set; }
+        public string? Title { get; set; }
+        public string? Comment { get; set; }
+    }
+}

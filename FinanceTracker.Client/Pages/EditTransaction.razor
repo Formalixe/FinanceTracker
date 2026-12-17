@@ -1,0 +1,228 @@
+@page "/edit-transaction/{id:int}"
+@using System.Net.Http.Json
+@inject HttpClient Http
+@inject Services.AuthService AuthService
+@inject NavigationManager Navigation
+
+<PageTitle>Изменение транзакции</PageTitle>
+
+<h1>Изменить транзакцию</h1>
+
+@if (!AuthService.IsAuthenticated())
+{
+    <div class="alert alert-warning">
+        Ну блин, <a href="/login">войдите в систему</a>.
+    </div>
+}
+else if (isLoading)
+{
+    <p><em>Загрузка данных...</em></p>
+}
+else if (transaction == null)
+{
+    <div class="alert alert-danger">Транзакция не найдена</div>
+}
+else
+{
+    @if (!string.IsNullOrEmpty(message))
+    {
+        <div class="alert alert-@(isSuccess ? "success" : "danger")">@message</div>
+    }
+
+    <div class="row">
+        <div class="col-md-6">
+            <form @onsubmit="SubmitForm">
+                <div class="mb-3">
+                    <label class="form-label">Название (необязательно)</label>
+                    <input type="text" class="form-control" @bind="model.Title" 
+                           placeholder="Если пусто — будет использована категория" />
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label">Сумма</label>
+                    <input type="number" step="1" class="form-control" @bind="model.Amount" required />
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label">Тип</label>
+                    <select class="form-select" @bind="model.Type" @bind:after="OnTypeChanged">
+                        <option value="Income" selected="@(model.Type == "Income")">Доход</option>
+                        <option value="Expense" selected="@(model.Type == "Expense")">Расход</option>
+                    </select>
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label">Категория</label>
+                    @if (model.Type == "Income")
+                    {
+                        <input type="text" class="form-control" value="Доход" disabled />
+                    }
+                    else
+                    {
+                        <select class="form-select" @bind="model.Category" required>
+                            @foreach (var cat in categories)
+                            {
+                                <option value="@cat">@cat</option>
+                            }
+                        </select>
+                    }
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label">Дата</label>
+                    <input type="datetime-local" class="form-control" @bind="model.Date" required />
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label">Комментарий (необязательно)</label>
+                    <textarea class="form-control" @bind="model.Comment" rows="3"></textarea>
+                </div>
+
+                <button type="submit" class="btn btn-primary" disabled="@isLoading">
+                    @(isSaving ? "Сохранение..." : "Сохранить изменения")
+                </button>
+                <a href="/fetchdata" class="btn btn-secondary ms-2">Отмена</a>
+            </form>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public int Id { get; set; }
+    private bool isLoading;
+    private bool isSaving;
+    private string message = "";
+    private bool isSuccess;
+    private List<string> categories = new();
+    private TransactionDto? transaction;
+    private TransactionRequest model = new();
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (!AuthService.IsAuthenticated())
+            return;
+
+        isLoading = true;
+        try
+        {
+            // Загружаем данные транзакции
+            transaction = await Http.GetFromJsonAsync<TransactionDto>($"api/transactions/{Id}");
+            
+            if (transaction != null)
+            {
+                var englishType = transaction.type switch
+                {
+                    "Расход" => "Expense",
+                    "Доход" => "Income",
+                    "Expense" => "Expense",  // На случай, если сервер уже возвращает английские
+                    "Income" => "Income",
+                    _ => "Expense"  // По умолчанию
+                };
+
+                model = new TransactionRequest
+                {
+                    Amount = transaction.amount,
+                    Type = englishType,
+                    Date = transaction.date,
+                    Category = transaction.category,
+                    CustomCategory = transaction.customCategory,
+                    Title = transaction.title,
+                    Comment = transaction.comment
+                };
+                
+                StateHasChanged();
+            }
+
+            // Загружаем список категорий
+            categories = await Http.GetFromJsonAsync<List<string>>("api/transactions/categories") 
+                     ?? new List<string>();
+        }
+        catch (Exception ex)
+        {
+            message = $"Ошибка загрузки данных: {ex.Message}";
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    private void OnTypeChanged()
+    {
+        if (model.Type == "Income")
+        {
+            model.Category = "Доход";
+        }
+        else
+        {
+            model.Category = categories.FirstOrDefault() ?? "Другое";
+        }
+    }
+
+    private async Task SubmitForm()
+    {
+        isSaving = true;
+        message = "";
+        isSuccess = false;
+
+        try
+        {
+            var request = new TransactionRequest
+            {
+                Amount = model.Amount,
+                Type = model.Type,
+                Date = model.Date,
+                Category = model.Category,
+                CustomCategory = model.CustomCategory,
+                Title = string.IsNullOrWhiteSpace(model.Title) ? null : model.Title,
+                Comment = string.IsNullOrWhiteSpace(model.Comment) ? null : model.Comment
+            };
+
+            var response = await Http.PutAsJsonAsync($"api/transactions/{Id}", request);
+
+            if (response.IsSuccessStatusCode)
+            {
+                isSuccess = true;
+                message = "Транзакция успешно изменена!";
+                await Task.Delay(1000);
+                Navigation.NavigateTo("/fetchdata");
+            }
+            else
+            {
+                var error = await response.Content.ReadAsStringAsync();
+                message = $"Ошибка: {error}";
+            }
+        }
+        catch (Exception ex)
+        {
+            message = $"Ошибка сети: {ex.Message}";
+        }
+        finally
+        {
+            isSaving = false;
+        }
+    }
+
+    public class TransactionDto
+    {
+        public int id { get; set; }
+        public decimal amount { get; set; }
+        public string type { get; set; } = string.Empty;
+        public DateTime date { get; set; }
+        public string category { get; set; } = string.Empty;
+        public string? customCategory { get; set; }
+        public string title { get; set; } = string.Empty;
+        public string? comment { get; set; }
+    }
+
+    public class TransactionRequest
+    {
+        public decimal Amount { get; set; }
+        public string Type { get; set; } = "Income";
+        public DateTime Date { get; set; }
+        public string Category { get; set; } = "Другое";
+        public string? CustomCategory { get; set; }
+        public string? Title { get; set; }
+        public string? Comment { get; set; }
+    }
+}

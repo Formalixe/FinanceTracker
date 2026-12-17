@@ -1,0 +1,382 @@
+﻿@page "/"
+@using System.Net.Http.Json
+@inject HttpClient Http
+@inject Services.AuthService AuthService
+@inject IJSRuntime JSRuntime
+@implements IDisposable
+
+<PageTitle>Главная</PageTitle>
+
+<style>
+    /* Критически важные стили для графика */
+    .chart-wrapper {
+        position: relative;
+        width: 100%;
+        height: 300px !important; /* Явная высота! */
+        margin: 0 auto;
+        transition: opacity 0.2s ease-in-out;
+    }
+    
+    #categoryChart {
+        width: 100% !important;
+        height: 100% !important;
+        display: block !important; /* Убираем inline-block проблемы */
+    }
+
+    /* Анимации */
+    .fade-out { opacity: 0; transform: scale(0.95); }
+    .fade-in { opacity: 1; transform: scale(1); }
+
+    /* Легенда */
+    .chart-legend { 
+        display: flex; 
+        flex-wrap: wrap; 
+        gap: 8px; 
+        justify-content: center; 
+        margin-top: 1rem;
+    }
+    
+    .legend-item { 
+        display: flex; 
+        align-items: center; 
+        gap: 6px; 
+        background: #f8f9fa; 
+        padding: 4px 10px; 
+        border-radius: 20px; 
+        font-size: 0.85rem; 
+        border: 1px solid #eee;
+    }
+    
+    .legend-color { width: 10px; height: 10px; border-radius: 50%; display: inline-block; }
+    .legend-value { font-weight: bold; color: #333; }
+</style>
+
+@if (!AuthService.IsAuthenticated())
+{
+    <div class="alert alert-warning">
+        Ну блин, <a href="/login">войдите в систему</a>.
+    </div>
+}
+else
+{
+    <h1 class="mb-4">🏠 Главная</h1>
+
+    <div class="row">
+        <!-- Левая колонка: Диаграмма -->
+        <div class="col-md-6">
+            <div class="card mb-4 h-100">
+                <div class="card-body d-flex flex-column">
+                    
+                    <!-- Навигация по месяцам -->
+                    <div class="d-flex justify-content-between align-items-center mb-3">
+                        <button class="btn btn-sm btn-outline-secondary rounded-circle" 
+                                @onclick="PrevMonth" 
+                                style="width: 32px; height: 32px; padding: 0; display: flex; align-items: center; justify-content: center;">
+                            ◀
+                        </button>
+                        
+                        <h5 class="card-title mb-0 text-center flex-grow-1">
+                            🍩 Траты за @currentDate.ToString("MMMM", new System.Globalization.CultureInfo("ru-RU"))
+                        </h5>
+                        
+                        <button class="btn btn-sm btn-outline-secondary rounded-circle" 
+                                @onclick="NextMonth" 
+                                style="width: 32px; height: 32px; padding: 0; display: flex; align-items: center; justify-content: center;">
+                            ▶
+                        </button>
+                    </div>
+                    
+                    @if (isLoadingChart)
+                    {
+                        <div class="flex-grow-1 d-flex align-items-center justify-content-center" style="min-height: 200px;">
+                            <div class="spinner-border text-primary" role="status"></div>
+                        </div>
+                    }
+                    else if (hasExpenses && categoryData.Count > 0)
+                    {
+                        <!-- Контейнер графика с анимацией -->
+                        <div class="chart-wrapper @(isAnimating ? "fade-out" : "fade-in")">
+                            <canvas id="categoryChart"></canvas>
+                        </div>
+
+                        <div class="chart-legend">
+                            @foreach (var item in categoryData)
+                            {
+                                var color = GetColorForCategory(item.Category);
+                                <div class="legend-item">
+                                    <span class="legend-color" style="background-color: @color;"></span>
+                                    <span class="legend-label">@item.Category</span>
+                                    <span class="legend-value">@item.Amount.ToString("N0", new System.Globalization.CultureInfo("ru-RU")) ₽</span>
+                                </div>
+                            }
+                        </div>
+                    }
+                    else
+                    {
+                        <div class="flex-grow-1 d-flex align-items-center justify-content-center text-muted" style="min-height: 200px;">
+                            В @currentDate.ToString("MMMM", new System.Globalization.CultureInfo("ru-RU")) пока нет расходов.
+                        </div>
+                    }
+                </div>
+            </div>
+        </div>
+
+        <!-- Правая колонка: Статистика -->
+        <div class="col-md-6">
+            <div class="card mb-4">
+                <div class="card-body">
+                    <h5 class="card-title">📊 Обзор за @currentDate.ToString("MMMM yyyy", new System.Globalization.CultureInfo("ru-RU"))</h5>
+                    
+                    @if (monthlySummary != null)
+                    {
+                        <div class="quick-stats">
+                            <div class="stat-item d-flex justify-content-between align-items-center mb-2 pb-2 border-bottom">
+                                <span class="stat-label">💰 Получено</span>
+                                <span class="stat-value income fw-bold text-success">@monthlySummary.MonthIncome.ToString("N2", new System.Globalization.CultureInfo("ru-RU")) ₽</span>
+                            </div>
+                            <div class="stat-item d-flex justify-content-between align-items-center">
+                                <span class="stat-label">💸 Потрачено</span>
+                                <span class="stat-value expense fw-bold text-danger">@monthlySummary.MonthExpense.ToString("N2", new System.Globalization.CultureInfo("ru-RU")) ₽</span>
+                            </div>
+                        </div>
+                    }
+                    else
+                    {
+                        <p class="text-muted small">Нет данных за выбранный период</p>
+                    }
+                </div>
+            </div>
+
+            <!-- Общий баланс -->
+            <div class="card mb-4">
+                <div class="card-body">
+                    <h5 class="card-title">💵 Общий баланс (всё время)</h5>
+                    @if (balance != null)
+                    {
+                        <div class="d-flex justify-content-between align-items-center p-3 bg-light rounded border">
+                            <span class="fs-5 fw-bold text-secondary">Итого на счетах:</span>
+                            <span class="fs-4 fw-bold @(balance.Balance >= 0 ? "text-success" : "text-danger")">
+                                @(balance.Balance.ToString("N2", new System.Globalization.CultureInfo("ru-RU"))) ₽
+                            </span>
+                        </div>
+                    }
+                </div>
+            </div>
+
+            <!-- Последние операции -->
+            <div class="card">
+                <div class="card-body">
+                    <h5 class="card-title">🕐 Последние операции</h5>
+                    @if (lastTransactions == null)
+                    {
+                        <p><em>Загрузка...</em></p>
+                    }
+                    else if (lastTransactions.Count == 0)
+                    {
+                        <p class="text-muted">Нет транзакций</p>
+                    }
+                    else
+                    {
+                        <div class="last-transactions">
+                            @foreach (var t in lastTransactions)
+                            {
+                                <div class="transaction-item d-flex align-items-center mb-3 pb-3 border-bottom">
+                                    <div class="transaction-icon me-3 fs-4">@GetCategoryIcon(t.category)</div>
+                                    <div class="transaction-info flex-grow-1">
+                                        <div class="transaction-title fw-bold">@t.title</div>
+                                        <div class="transaction-category text-muted small">@t.category · @t.date.ToString("dd.MM.yyyy")</div>
+                                    </div>
+                                    <div class="transaction-amount fw-bold @(t.type == "Income" ? "text-success" : "text-danger")">
+                                        @(t.type == "Income" ? "+" : "-")@(t.amount.ToString("N2", new System.Globalization.CultureInfo("ru-RU"))) ₽
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    // === СОСТОЯНИЕ ===
+    private DateTime currentDate = DateTime.Today;
+    private bool isLoadingChart = true;
+    private bool hasExpenses = false;
+    private bool isAnimating = false;
+
+    private BalanceResponse? balance;
+    private MonthlySummaryDto? monthlySummary;
+    private List<CategoryItem> categoryData = new();
+    private List<TransactionDto>? lastTransactions;
+    private DotNetObjectReference<Home>? _dotNetRef;
+
+    private static readonly string[] ChartColors = new[]
+    {
+        "#00bcd4", "#ffca28", "#ab47bc", "#ef5350", "#26a69a", "#78909c"
+    };
+
+    private static readonly Dictionary<string, string> CategoryIcons = new()
+    {
+        { "Продукты", "🛒" }, { "Развлечения", "🎮" }, { "Транспорт", "🚗" },
+        { "Здоровье", "💊" }, { "Образование", "📚" }, { "Путешествия", "✈️" },
+        { "Коммунальные услуги", "💡" }, { "Одежда и обувь", "👟" },
+        { "Дом и сад", "🏡" }, { "Электроника", "📱" }, { "Красота и уход за собой", "💅" },
+        { "Спорт и фитнес", "🏋️" }, { "Подарки и праздники", "🎁" },
+        { "Другое", "📦" }, { "Доход", "💰" }
+    };
+
+    // === ЖИЗНЕННЫЙ ЦИКЛ ===
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && AuthService.IsAuthenticated())
+        {
+            _dotNetRef = DotNetObjectReference.Create(this);
+            
+            // Загружаем данные для ТЕКУЩЕГО месяца
+            await LoadDataForMonth(DateTime.Today);
+            
+            // Баланс и последние операции грузим один раз (они не зависят от месяца)
+            balance = await Http.GetFromJsonAsync<BalanceResponse>("api/transactions/balance");
+            lastTransactions = await Http.GetFromJsonAsync<List<TransactionDto>>("api/transactions");
+            if (lastTransactions != null)
+            {
+                lastTransactions = lastTransactions.OrderByDescending(t => t.date).Take(5).ToList();
+            }
+            
+            StateHasChanged();
+        }
+    }
+
+    public void Dispose()
+    {
+        _dotNetRef?.Dispose();
+        JSRuntime.InvokeVoidAsync("categoryChart.destroy");
+    }
+
+    // === НАВИГАЦИЯ ПО МЕСЯЦАМ ===
+    private async Task PrevMonth()
+    {
+        isAnimating = true;
+        StateHasChanged();
+        
+        await Task.Delay(200); // Ждем окончания анимации исчезновения
+        
+        currentDate = currentDate.AddMonths(-1);
+        await LoadDataForMonth(currentDate);
+        
+        isAnimating = false;
+        StateHasChanged(); // Запускаем анимацию появления
+    }
+
+    private async Task NextMonth()
+    {
+        if (currentDate >= DateTime.Today) return;
+
+        isAnimating = true;
+        StateHasChanged();
+        
+        await Task.Delay(200);
+        
+        currentDate = currentDate.AddMonths(1);
+        await LoadDataForMonth(currentDate);
+        
+        isAnimating = false;
+        StateHasChanged();
+    }
+
+    // === ЗАГРУЗКА ДАННЫХ ЗА МЕСЯЦ ===
+    private async Task LoadDataForMonth(DateTime month)
+    {
+        isLoadingChart = true;
+        hasExpenses = false;
+        categoryData.Clear();
+        monthlySummary = null;
+        
+        // Сбрасываем график при смене месяца
+        try { await JSRuntime.InvokeVoidAsync("categoryChart.destroy"); } catch { }
+
+        try
+        {
+            var from = new DateTime(month.Year, month.Month, 1);
+            var to = from.AddMonths(1).AddDays(-1);
+            
+            Console.WriteLine($"[DEBUG] Загрузка данных за период: {from:yyyy-MM-dd} - {to:yyyy-MM-dd}");
+
+            // 1. Загружаем разбивку по категориям
+            var breakdownUrl = $"api/transactions/category-breakdown?from={from:yyyy-MM-dd}&to={to:yyyy-MM-dd}";
+            Console.WriteLine($"[DEBUG] URL: {breakdownUrl}");
+            
+            var breakdown = await Http.GetFromJsonAsync<List<CategoryBreakdownDto>>(breakdownUrl);
+            
+            if (breakdown != null && breakdown.Count > 0)
+            {
+                hasExpenses = true;
+                categoryData = breakdown.Select((item, index) => new CategoryItem
+                {
+                    Category = item.Category,
+                    Amount = item.Amount,
+                    Color = index < ChartColors.Length ? ChartColors[index] : "#78909c"
+                }).ToList();
+                
+                await Task.Delay(50);
+                await InitChart();
+                Console.WriteLine($"[DEBUG] График инициализирован. Категорий: {categoryData.Count}");
+            }
+            else
+            {
+                Console.WriteLine("[DEBUG] Нет расходов за выбранный период.");
+            }
+
+            // 2. Загружаем сводку
+            var summaryUrl = $"api/transactions/monthly-summary?from={from:yyyy-MM-dd}&to={to:yyyy-MM-dd}";
+            monthlySummary = await Http.GetFromJsonAsync<MonthlySummaryDto>(summaryUrl);
+            Console.WriteLine($"[DEBUG] Сводка получена: Доход={monthlySummary?.MonthIncome}, Расход={monthlySummary?.MonthExpense}");
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"[ERROR] Ошибка загрузки данных: {ex.Message}");
+            // Можно показать сообщение пользователю
+        }
+        finally
+        {
+            // ВАЖНО: Всегда сбрасываем флаг загрузки, даже если была ошибка!
+            isLoadingChart = false;
+            StateHasChanged(); 
+        }
+    }
+
+  private async Task InitChart()
+    {
+        try 
+        {
+            var totalSpent = categoryData.Sum(c => c.Amount);
+            var labels = categoryData.Select(c => c.Category).ToArray();
+            var data = categoryData.Select(c => (double)c.Amount).ToArray();
+            var colors = categoryData.Select(c => c.Color).ToArray();
+
+            await JSRuntime.InvokeVoidAsync("categoryChart.init", "categoryChart", labels, data, colors, totalSpent);
+        }
+        catch (Exception ex) 
+        {
+            Console.WriteLine($"Chart init error: {ex.Message}");
+        }
+    }
+    // === ВСПОМОГАТЕЛЬНЫЕ МЕТОДЫ ===
+    private string GetCategoryIcon(string category) => 
+        CategoryIcons.TryGetValue(category, out var icon) ? icon : "📦";
+
+    private string GetColorForCategory(string category)
+    {
+        var index = categoryData.FindIndex(c => c.Category == category);
+        return (index >= 0 && index < ChartColors.Length) ? ChartColors[index] : "#78909c";
+    }
+
+    // === МОДЕЛИ ===
+    public class BalanceResponse { public decimal TotalIncome { get; set; } public decimal TotalExpense { get; set; } public decimal Balance { get; set; } }
+    public class MonthlySummaryDto { public decimal MonthIncome { get; set; } public decimal MonthExpense { get; set; } }
+    public class CategoryBreakdownDto { public string Category { get; set; } = string.Empty; public decimal Amount { get; set; } }
+    public class CategoryItem { public string Category { get; set; } = string.Empty; public decimal Amount { get; set; } public string Color { get; set; } = string.Empty; }
+    public class TransactionDto { public int id { get; set; } public decimal amount { get; set; } public string type { get; set; } = string.Empty; public DateTime date { get; set; } public string category { get; set; } = string.Empty; public string title { get; set; } = string.Empty; }
+}

@@ -1,0 +1,45 @@
+﻿<div class="top-row pl-4 navbar navbar-dark">
+    <a class="navbar-brand" href="">Личные финансы</a>
+    <button class="navbar-toggler" @onclick="ToggleNavMenu">
+        <span class="navbar-toggler-icon"></span>
+    </button>
+</div>
+
+<div class="@NavMenuCssClass" @onclick="ToggleNavMenu">
+    <nav class="flex-column">
+        <div class="nav-item px-3 py-2">
+            <NavLink class="nav-link" href="" Match="NavLinkMatch.All">
+                <span class="bi bi-house-fill-nav-menu" aria-hidden="true"></span> Главная 🏠
+            </NavLink>
+        </div>
+
+        <div class="nav-item px-3 py-2">
+            <NavLink class="nav-link" href="fetchdata">
+                <span class="bi bi-list-ul-nav-menu" aria-hidden="true"></span> Транзакции 📊
+            </NavLink>
+        </div>
+
+        <div class="nav-item px-3 py-2">
+            <NavLink class="nav-link" href="history">
+                <span class="bi bi-clock-history-nav-menu" aria-hidden="true"></span> История 🕐
+            </NavLink>
+        </div>
+
+        <div class="nav-item px-3 py-2">
+            <NavLink class="nav-link" href="flappybird">
+                <span class="bi bi-emoji-smile-nav-menu" aria-hidden="true"></span> Птичка 🐦
+            </NavLink>
+        </div>
+    </nav>
+</div>
+
+@code {
+    private bool collapseNavMenu = true;
+
+    private string? NavMenuCssClass => collapseNavMenu ? "collapse" : null;
+
+    private void ToggleNavMenu()
+    {
+        collapseNavMenu = !collapseNavMenu;
+    }
+}

@@ -1,0 +1,39 @@
+﻿@inherits LayoutComponentBase
+@inject Services.AuthService AuthService
+@inject NavigationManager Navigation
+
+<div class="page">
+    <div class="sidebar">
+        <NavMenu />
+    </div>
+
+    <main>
+        <div class="top-row px-4">
+            @if (AuthService.IsAuthenticated())
+            {
+                <button class="btn btn-outline-danger btn-sm" @onclick="Logout">Выйти</button>
+            }
+            else
+            {
+                <a href="/login" class="btn btn-outline-primary btn-sm">Войти</a>
+            }
+        </div>
+
+        <article class="content px-4">
+            @Body
+        </article>
+    </main>
+</div>
+
+@code {
+    protected override async Task OnInitializedAsync()
+    {
+        await AuthService.TryLoadTokenAsync();
+    }
+
+    private async Task Logout()
+    {
+        await AuthService.ClearTokenAsync();
+        Navigation.NavigateTo("/login");
+    }
+}

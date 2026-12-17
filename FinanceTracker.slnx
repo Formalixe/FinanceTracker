@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="FinanceTracker.Client/FinanceTracker.Client.csproj" />
+  <Project Path="FinanceTracker.Server/FinanceTracker.Server.csproj" />
+</Solution>

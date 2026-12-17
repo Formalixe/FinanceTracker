@@ -1,0 +1,174 @@
+@page "/register"
+@inject NavigationManager Navigation
+@inject HttpClient Http
+@inject Services.AuthService AuthService
+
+<PageTitle>Регистрация</PageTitle>
+
+<div class="auth-container">
+    <div class="card shadow-sm border-0" style="max-width: 450px; width: 100%;">
+        <div class="card-body p-5">
+            <h2 class="text-center mb-4 text-dark fw-bold">Регистрация</h2>
+            
+            @if (!string.IsNullOrEmpty(errorMessage))
+            {
+                <div class="alert alert-danger d-flex align-items-center" role="alert">
+                    <i class="bi bi-exclamation-triangle-fill me-2"></i>
+                    <div>@errorMessage</div>
+                </div>
+            }
+
+            @if (isSuccess)
+            {
+                <div class="alert alert-success d-flex align-items-center" role="alert">
+                    <i class="bi bi-check-circle-fill me-2"></i>
+                    <div>Регистрация успешна! Перенаправление...</div>
+                </div>
+            }
+
+            <form @onsubmit="HandleRegister" @onsubmit:preventDefault="true">
+                <div class="mb-3">
+                    <label for="username" class="form-label text-dark fw-medium">Логин</label>
+                    <input type="text" 
+                           id="username"
+                           class="form-control form-control-lg" 
+                           @bind="registerModel.Username" 
+                           placeholder="Придумайте логин"
+                           required />
+                </div>
+
+                <div class="mb-3">
+                    <label for="password" class="form-label text-dark fw-medium">Пароль</label>
+                    <input type="password" 
+                           id="password"
+                           class="form-control form-control-lg" 
+                           @bind="registerModel.Password" 
+                           placeholder="Придумайте пароль (мин. 6 символов)"
+                           minlength="6"
+                           required />
+                </div>
+
+                <div class="mb-4">
+                    <label for="confirmPassword" class="form-label text-dark fw-medium">Подтвердите пароль</label>
+                    <input type="password" 
+                           id="confirmPassword"
+                           class="form-control form-control-lg" 
+                           @bind="registerModel.ConfirmPassword" 
+                           placeholder="Повторите пароль"
+                           required />
+                </div>
+
+                <div class="d-grid gap-2">
+                    <button type="submit" class="btn btn-primary btn-lg fw-bold" disabled="@isLoading">
+                        @if (isLoading)
+                        {
+                            <span class="spinner-border spinner-border-sm me-2" role="status" aria-hidden="true"></span>
+                            <span>Регистрация...</span>
+                        }
+                        else
+                        {
+                            <span>Зарегистрироваться</span>
+                        }
+                    </button>
+                    
+                    <div class="text-center mt-3">
+                        <span class="text-muted">Уже есть аккаунт? </span>
+                        <a href="/login" class="fw-bold text-decoration-none">Войти</a>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+@code {
+    private RegisterRequest registerModel = new();
+    private string errorMessage = "";
+    private bool isLoading = false;
+    private bool isSuccess = false;
+
+    private async Task HandleRegister()
+    {
+        // Базовая валидация на клиенте
+        if (registerModel.Password != registerModel.ConfirmPassword)
+        {
+            errorMessage = "Пароли не совпадают.";
+            return;
+        }
+
+        if (registerModel.Password.Length < 6)
+        {
+            errorMessage = "Пароль должен быть не менее 6 символов.";
+            return;
+        }
+
+        isLoading = true;
+        errorMessage = "";
+        isSuccess = false;
+
+        try
+        {
+            var registerPayload = new Dictionary<string, string>
+            {
+                { "Username", registerModel.Username },
+                { "Password", registerModel.Password }
+            };
+
+            var response = await Http.PostAsJsonAsync("api/auth/register", registerPayload);
+            
+            if (response.IsSuccessStatusCode)
+            {
+                isSuccess = true;
+                await Task.Delay(1500);
+                Navigation.NavigateTo("/login");
+            }
+            else
+            {
+                var errorContent = await response.Content.ReadAsStringAsync();
+                
+                // ИСПРАВЛЕНИЕ: Явное использование System.Text.Json.JsonElement
+                try 
+                {
+                    var errObj = System.Text.Json.JsonSerializer.Deserialize<Dictionary<string, System.Text.Json.JsonElement>>(errorContent);
+                    
+                    if (errObj != null && errObj.ContainsKey("errors"))
+                    {
+                        var errors = errObj["errors"];
+                        // Берем первую попавшуюся ошибку из словаря
+                        var firstError = errors.EnumerateObject().FirstOrDefault();
+                        // Преобразуем JsonElement в строку и чистим от кавычек/скобок
+                        errorMessage = firstError.Value.ToString().Trim('"', '[', ']');
+                    }
+                    else if (errObj != null && errObj.ContainsKey("message"))
+                    {
+                        errorMessage = errObj["message"].GetString() ?? "Произошла ошибка регистрации";
+                    }
+                    else 
+                    {
+                        errorMessage = "Ошибка регистрации. Возможно, этот логин уже занят.";
+                    }
+                }
+                catch 
+                {
+                    // Если не удалось распарсить JSON, выводим сырой текст ошибки
+                    errorMessage = errorContent.Length > 100 ? errorContent.Substring(0, 100) + "..." : errorContent;
+                }
+            }
+        }
+        catch (Exception ex)
+        {
+            errorMessage = $"Ошибка соединения: {ex.Message}";
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    public class RegisterRequest
+    {
+        public string Username { get; set; } = "";
+        public string Password { get; set; } = "";
+        public string ConfirmPassword { get; set; } = "";
+    }
+}

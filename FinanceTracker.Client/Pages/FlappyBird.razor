@@ -1,0 +1,42 @@
+@page "/flappybird"
+@inject IJSRuntime JSRuntime
+@implements IDisposable
+
+<PageTitle>Птичка 🐦</PageTitle>
+
+<div class="flappy-container">
+    <h1>🐦 Flappy Bird</h1>
+
+    <div class="game-wrapper">
+        <canvas id="flappyCanvas" width="400" height="600"></canvas>
+    </div>
+</div>
+
+@code {
+    private DotNetObjectReference<FlappyBird>? _dotNetRef;
+    private int currentScore;
+    private int bestScore;
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender)
+        {
+            _dotNetRef = DotNetObjectReference.Create(this);
+            await JSRuntime.InvokeVoidAsync("flappyBird.init", "flappyCanvas", _dotNetRef);
+        }
+    }
+
+    [JSInvokable]
+    public void OnGameOver(int score)
+    {
+        currentScore = score;
+        bestScore = Math.Max(bestScore, score);
+        InvokeAsync(StateHasChanged);
+    }
+
+    public void Dispose()
+    {
+        _dotNetRef?.Dispose();
+        JSRuntime.InvokeVoidAsync("flappyBird.destroy");
+    }
+}

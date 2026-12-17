@@ -1,0 +1,206 @@
+@page "/statistics"
+@using System.Net.Http.Json
+@inject HttpClient Http
+@inject Services.AuthService AuthService
+
+<PageTitle>Статистика</PageTitle>
+
+@if (!AuthService.IsAuthenticated())
+{
+    <div class="alert alert-warning">
+        Ну блин, <a href="/login">войдите в систему</a>.
+    </div>
+}
+else
+{
+    <h1>📊 Статистика и баланс</h1>
+
+    <!-- Баланс (всегда виден) -->
+    <div class="row mb-4">
+        <div class="col-md-4">
+            <div class="card balance-card income-card">
+                <div class="card-body">
+                    <h6 class="card-title">💰 Доходы</h6>
+                    <h3 class="card-text">@balance?.TotalIncome.ToString("F2") ₽</h3>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="card balance-card expense-card">
+                <div class="card-body">
+                    <h6 class="card-title">💸 Расходы</h6>
+                    <h3 class="card-text">@balance?.TotalExpense.ToString("F2") ₽</h3>
+                </div>
+            </div>
+        </div>
+        <div class="col-md-4">
+            <div class="card balance-card @(balance?.Balance >= 0 ? "positive-balance" : "negative-balance")">
+                <div class="card-body">
+                    <h6 class="card-title">💵 Баланс</h6>
+                    <h3 class="card-text">@balance?.Balance.ToString("F2") ₽</h3>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Фильтр по периоду -->
+    <div class="card mb-4">
+        <div class="card-body">
+            <h5>📅 Статистика за период</h5>
+            <div class="row g-3 align-items-end">
+                <div class="col-md-4">
+                    <label class="form-label">С даты</label>
+                    <input type="date" class="form-control" @bind="filterFrom" />
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label">По дату</label>
+                    <input type="date" class="form-control" @bind="filterTo" />
+                </div>
+                <div class="col-md-4">
+                    <button class="btn btn-primary w-100" @onclick="LoadStatistics">
+                        🔄 Обновить
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Статистика -->
+    @if (isLoading)
+    {
+        <p><em>Загрузка статистики...</em></p>
+    }
+    else if (statistics != null)
+    {
+        <div class="row">
+            <div class="col-md-6">
+                <div class="card mb-3">
+                    <div class="card-body">
+                        <h6>📈 Общая статистика</h6>
+                        <ul class="list-unstyled mb-0">
+                            <li><strong>Количество транзакций:</strong> @statistics.TransactionCount</li>
+                            <li><strong>Средний чек:</strong> @statistics.AverageTransaction.ToString("F2") ₽</li>
+                            <li><strong>Крупнейший доход:</strong> @statistics.LargestIncome.ToString("F2") ₽</li>
+                            <li><strong>Крупнейший расход:</strong> @statistics.LargestExpense.ToString("F2") ₽</li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+            <div class="col-md-6">
+                <div class="card mb-3">
+                    <div class="card-body">
+                        <h6>📉 Соотношение</h6>
+                        @{
+                            var total = statistics.TotalIncome + statistics.TotalExpense;
+                            var incomePercent = total > 0 ? (statistics.TotalIncome / total * 100) : 0;
+                            var expensePercent = total > 0 ? (statistics.TotalExpense / total * 100) : 0;
+                        }
+                        <div class="mb-2">
+                            <small>Доходы: @incomePercent.ToString("F1")%</small>
+                            <div class="progress" style="height: 20px;">
+                                <div class="progress-bar bg-success" style="width: @incomePercent%"></div>
+                            </div>
+                        </div>
+                        <div>
+                            <small>Расходы: @expensePercent.ToString("F1")%</small>
+                            <div class="progress" style="height: 20px;">
+                                <div class="progress-bar bg-danger" style="width: @expensePercent%"></div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    }
+    else
+    {
+        <p>Нажмите "Обновить", чтобы загрузить статистику.</p>
+    }
+}
+
+@code {
+    private BalanceResponse? balance;
+    private StatisticsResponse? statistics;
+    private bool isLoading;
+    
+    // ИСПРАВЛЕНИЕ 1: Используем DateTime? для корректной работы <input type="date">
+    private DateTime? filterFrom;
+    private DateTime? filterTo;
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (AuthService.IsAuthenticated())
+        {
+            await LoadBalance();
+        }
+    }
+
+    private async Task LoadBalance()
+    {
+        try
+        {
+            balance = await Http.GetFromJsonAsync<BalanceResponse>("api/transactions/balance");
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Ошибка загрузки баланса: {ex.Message}");
+        }
+    }
+
+    private async Task LoadStatistics()
+    {
+        isLoading = true;
+        statistics = null;
+
+        try
+        {
+            var url = "api/transactions/statistics";
+            var parameters = new List<string>();
+            
+            // ИСПРАВЛЕНИЕ 2: Преобразуем DateTime? в строку формата "yyyy-MM-dd" только для URL
+            if (filterFrom.HasValue)
+            {
+                parameters.Add($"from={filterFrom.Value:yyyy-MM-dd}");
+            }
+            if (filterTo.HasValue)
+            {
+                parameters.Add($"to={filterTo.Value:yyyy-MM-dd}");
+            }
+
+            if (parameters.Count > 0)
+            {
+                url += "?" + string.Join("&", parameters);
+            }
+
+            statistics = await Http.GetFromJsonAsync<StatisticsResponse>(url);
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine($"Ошибка загрузки статистики: {ex.Message}");
+        }
+        finally
+        {
+            isLoading = false;
+        }
+    }
+
+    public class BalanceResponse
+    {
+        public decimal TotalIncome { get; set; }
+        public decimal TotalExpense { get; set; }
+        public decimal Balance { get; set; }
+    }
+
+    public class StatisticsResponse
+    {
+        public decimal TotalIncome { get; set; }
+        public decimal TotalExpense { get; set; }
+        public decimal Balance { get; set; }
+        public int TransactionCount { get; set; }
+        public decimal AverageTransaction { get; set; }
+        public decimal LargestIncome { get; set; }
+        public decimal LargestExpense { get; set; }
+        public DateTime? PeriodFrom { get; set; }
+        public DateTime? PeriodTo { get; set; }
+    }
+}
